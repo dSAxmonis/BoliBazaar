@@ -1,4 +1,4 @@
-const Category = require('../models/Category');
+const prisma = require('../config/prismaClient');
 
 exports.createCategory = async (req, res) => {
     try {
@@ -12,7 +12,7 @@ exports.createCategory = async (req, res) => {
         }
 
         // Check if category already exists
-        const existingCategory = await Category.findOne({ name: name });
+        const existingCategory = await prisma.category.findUnique({ where: { name } });
 
         if (existingCategory) {
             return res.status(400).json({
@@ -22,7 +22,7 @@ exports.createCategory = async (req, res) => {
         }
 
         // Create new category
-        await Category.create({ name, description });
+        await prisma.category.create({ data: { name, description } });
 
         return res.status(201).json({
             success: true,
@@ -39,10 +39,11 @@ exports.createCategory = async (req, res) => {
 
 exports.fetchAllCategory = async (req, res) => {
     try{
-        const categories = await Category.find({})
-            .select("name")
+        const categories = await prisma.category.findMany({
+            select: { id: true, name: true }
+        });
 
-        if(!categories){
+        if(!categories || categories.length === 0){
             return res.status(400).json({
                 success:true,
                 message:"No Categories Found"
@@ -65,11 +66,16 @@ exports.fetchAllCategory = async (req, res) => {
 
 exports.fetchAllCategoryPosts = async (req, res) => {
     try{
-        const categories = await Category.find({})
-            .select("name description")
-            .populate("products")
+        const categories = await prisma.category.findMany({
+            select: {
+                id: true,
+                name: true,
+                description: true,
+                products: true
+            }
+        });
 
-        if(!categories){
+        if(!categories || categories.length === 0){
             return res.status(400).json({
                 success:true,
                 message:"No Categories Found"

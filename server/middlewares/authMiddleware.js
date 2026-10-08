@@ -1,5 +1,4 @@
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
 
 exports.authMiddleware = async (req, res, next) => {
     const token = req.cookies.token || req.header("Authorization")?.replace("Bearer ", "") || req.body.token;

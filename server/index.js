@@ -27,6 +27,8 @@ app.use(cors({
     origin: [
         process.env.FRONTEND_URL || 'http://localhost:5173',
         'http://127.0.0.1:5173',
+        'http://localhost:5174',
+        'http://127.0.0.1:5174',
         'http://localhost:3000',
         'http://127.0.0.1:3000',
         'https://boli-bazaar-pearl.vercel.app',
@@ -47,7 +49,7 @@ app.use(express.json());
 app.use(cookieParser());
 app.use(passport.initialize());
 
-// Connect to MongoDB & Redis
+// Connect to MySQL (Prisma) & Redis
 connectDB();
 connectRedis();
 

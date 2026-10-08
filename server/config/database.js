@@ -1,14 +1,13 @@
-const mongoose = require('mongoose');
-const Category = require('../models/Category');
-require('dotenv').config();
+const prisma = require('./prismaClient');
 
 const connectDB = async () => {
-    try{
-        await mongoose.connect(process.env.MONGODB_URL);
-        console.log("MONGODB Connected");
+    try {
+        // Prisma connects lazily on first query, but we can force-check the connection:
+        await prisma.$connect();
+        console.log("MySQL Connected (Prisma)");
 
         // Seed default categories if empty
-        const count = await Category.countDocuments();
+        const count = await prisma.category.count();
         if (count === 0) {
             const defaultCategories = [
                 { name: "Art & Collectibles", description: "Paintings, sculptures, rare collectibles" },
@@ -20,12 +19,12 @@ const connectDB = async () => {
                 { name: "Gaming", description: "Gaming gear, consoles, accounts" },
                 { name: "Antiques", description: "Vintage and retro items" }
             ];
-            await Category.insertMany(defaultCategories);
-            console.log("Database seeded with default categories.");
+            await prisma.category.createMany({ data: defaultCategories });
+            console.log("Database seed ed with default categories.");
         }
     }
     catch(error){
-        console.log("ERROR IN MONGODB CONNECTION: ", error);
+        console.log("ERROR IN MYSQL CONNECTION: ", error);
     }
 }
 

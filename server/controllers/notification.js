@@ -1,10 +1,12 @@
-const Notification = require('../models/Notifications');
+const prisma = require('../config/prismaClient');
 
 // get notifications
 exports.getNotifications = async (req, res) => {
     try{
-        const notifications = await Notification.find({userId:req.user.id})
-        .sort({timestamp: -1});
+        const notifications = await prisma.notification.findMany({
+            where: { userId: req.user.id },
+            orderBy: { timestamp: 'desc' }
+        });
 
         return res.status(200).json({
             success:true,
@@ -25,10 +27,9 @@ exports.getNotifications = async (req, res) => {
 //mark notification as read
 exports.markNotificationRead = async (req, res) => {
     try{
-        await Notification.updateMany({ userId: req.user.id, isRead:false }, {
-            $set: {
-                isRead:true
-            }
+        await prisma.notification.updateMany({
+            where: { userId: req.user.id, isRead: false },
+            data: { isRead: true }
         });
 
         return res.status(200).json({
@@ -49,7 +50,9 @@ exports.markNotificationRead = async (req, res) => {
 //clear notifications
 exports.clearNotification = async (req, res) => {
     try{
-        await Notification.deleteMany({ userId: req.user.id });
+        await prisma.notification.deleteMany({
+            where: { userId: req.user.id }
+        });
 
         return res.status(200).json({
             success:true,

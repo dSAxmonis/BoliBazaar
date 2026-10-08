@@ -1,6 +1,4 @@
-const User = require("../models/User");
-const Product = require("../models/Product");
-const Bid = require("../models/Bid");
+const prisma = require("../config/prismaClient");
 const { uploadToCloudinary } = require("../utils/cloudinaryUpload");
 
 // Update user's name and/or profile picture
@@ -16,7 +14,8 @@ exports.updateProfile = async (req, res) => {
         if (req.file) {
             try {
                 const imageData = await uploadToCloudinary(req.file);
-                updateData.image = imageData;
+                updateData.imageUrl = imageData.url;
+                updateData.imagePublicId = imageData.public_id;
             } catch (error) {
                 return res.status(500).json({
                     success: false,
@@ -25,9 +24,9 @@ exports.updateProfile = async (req, res) => {
             }
         }
 
-        const user = await User.findByIdAndUpdate(userId, updateData, {
-            new: true,
-            runValidators: true,
+        const user = await prisma.user.update({
+            where: { id: userId },
+            data: updateData
         });
 
         if (!user) {
@@ -41,11 +40,11 @@ exports.updateProfile = async (req, res) => {
             success: true,
             message: "Profile updated successfully",
             user: {
-                _id: user._id,
+                _id: user.id,
                 firstName: user.firstName,
                 lastName: user.lastName,
                 email: user.email,
-                image: user.image,
+                image: { url: user.imageUrl, public_id: user.imagePublicId },
                 role: user.role,
                 createdAt: user.createdAt,
             },
@@ -62,19 +61,29 @@ exports.updateProfile = async (req, res) => {
 
 exports.topSellers = async (req, res) => {
     try {
-        const topSellers = await User.aggregate([
-            {
-                $project: {
-                    firstName: 1,
-                    lastName: 1,
-                    image:1,
-                    productCount: { $size: "$products" },
-                },
+        const topSellers = await prisma.user.findMany({
+            select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                imageUrl: true,
+                imagePublicId: true,
+                _count: { select: { products: true } }
             },
-            { $sort: { productCount: -1 } },
-        ]);
+            orderBy: {
+                products: { _count: 'desc' }
+            }
+        });
 
-        if (!topSellers.length) {
+        const formatted = topSellers.map(s => ({
+            _id: s.id,
+            firstName: s.firstName,
+            lastName: s.lastName,
+            image: { url: s.imageUrl, public_id: s.imagePublicId },
+            productCount: s._count.products
+        }));
+
+        if (!formatted.length) {
             return res.status(404).json({
                 success: false,
                 message: "No Top Sellers Yet",
@@ -84,7 +93,7 @@ exports.topSellers = async (req, res) => {
         return res.status(200).json({
             success: true,
             message:"Top Sellers Returned",
-            topSellers,
+            topSellers: formatted,
         });
     } catch (error) {
         res.status(500).json({
@@ -98,19 +107,28 @@ exports.topSellers = async (req, res) => {
 // Get Top Buyers
 exports.topBuyers = async (req, res) => {
     try {
-        const topBuyers = await User.aggregate([
-            {
-                $project: {
-                    firstName: 1,
-                    lastName: 1,
-                    purchaseCount: { $size: "$winnings" },
-                },
+        const topBuyers = await prisma.user.findMany({
+            select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                _count: { select: { winnings: true } }
             },
-            { $match: { purchaseCount: { $gt: 0 } } },
-            { $sort: { purchaseCount: -1 } },
-        ]);
+            orderBy: {
+                winnings: { _count: 'desc' }
+            }
+        });
 
-        if (!topBuyers.length) {
+        const formatted = topBuyers
+            .filter(b => b._count.winnings > 0)
+            .map(b => ({
+                _id: b.id,
+                firstName: b.firstName,
+                lastName: b.lastName,
+                purchaseCount: b._count.winnings
+            }));
+
+        if (!formatted.length) {
             return res.status(404).json({
                 success: false,
                 message: "No Top Buyers Yet",
@@ -120,7 +138,7 @@ exports.topBuyers = async (req, res) => {
         return res.status(200).json({
             success: true,
             message:"Top Buyers Returned",
-            topBuyers,
+            topBuyers: formatted,
         });
     } catch (error) {
         res.status(500).json({
@@ -136,20 +154,25 @@ exports.getUserProfile = async (req, res) => {
     try {
         const userId = req.user.id;
         
-        const user = await User.findById(userId)
-            .populate({
-                path: 'products',
-                populate: { path: 'seller', select: 'firstName lastName' }
-            })
-            .populate({
-                path: 'winnings',
-                populate: { path: 'seller', select: 'firstName lastName' }
-            })
-            .populate('bids')
-            .populate({
-                path: 'watchList',
-                populate: { path: 'seller', select: 'firstName lastName' }
-            });
+        const user = await prisma.user.findUnique({
+            where: { id: userId },
+            include: {
+                products: {
+                    include: { seller: { select: { id: true, firstName: true, lastName: true } } }
+                },
+                winnings: {
+                    include: { seller: { select: { id: true, firstName: true, lastName: true } } }
+                },
+                bids: true,
+                watchlist: {
+                    include: {
+                        product: {
+                            include: { seller: { select: { id: true, firstName: true, lastName: true } } }
+                        }
+                    }
+                }
+            }
+        });
 
         if (!user) {
             return res.status(404).json({
@@ -158,17 +181,16 @@ exports.getUserProfile = async (req, res) => {
             });
         }
 
-        // Get user statistics (guarded - some accounts may be missing these
-        // fields if they were created before the schema included them)
+        // Get user statistics
         const products = (user.products || []).filter(p => p !== null && p.seller !== null);
         const winnings = (user.winnings || []).filter(w => w !== null && w.seller !== null);
         const bids = (user.bids || []).filter(Boolean);
-        const watchList = (user.watchList || []).filter(w => w !== null && w.seller !== null);
+        const watchlistProducts = (user.watchlist || []).map(w => w.product).filter(p => p !== null && p.seller !== null);
 
         const totalAuctions = products.length;
         const totalWinnings = winnings.length;
         const totalBids = bids.length;
-        const watchListCount = watchList.length;
+        const watchListCount = watchlistProducts.length;
 
         // Get active auctions
         const activeAuctions = products.filter(product => 
@@ -182,22 +204,24 @@ exports.getUserProfile = async (req, res) => {
 
         // Calculate total value of winnings
         const totalWinningsValue = winnings.reduce((sum, product) => 
-            sum + (product ? (product.currentBid || product.startingPrice || 0) : 0), 0
+            sum + (product ? Number(product.currentBid || product.startingPrice || 0) : 0), 0
         );
 
         // Get recent activity (last 10 activities)
-        const recentBids = await Bid.find({ bidder: userId })
-            .populate('product')
-            .sort({ createdAt: -1 })
-            .limit(10);
+        const recentBids = await prisma.bid.findMany({
+            where: { bidderId: userId },
+            include: { product: true },
+            orderBy: { createdAt: 'desc' },
+            take: 10
+        });
 
         const profileData = {
             user: {
-                _id: user._id,
+                _id: user.id,
                 firstName: user.firstName,
                 lastName: user.lastName,
                 email: user.email,
-                image: user.image,
+                image: { url: user.imageUrl, public_id: user.imagePublicId },
                 role: user.role,
                 createdAt: user.createdAt
             },
@@ -237,51 +261,57 @@ exports.getUserHistory = async (req, res) => {
         let history = [];
 
         if (type === "all" || type === "created") {
-            const createdAuctions = await Product.find({ seller: userId })
-                .sort({ createdAt: -1 })
-                .limit(parseInt(limit));
+            const createdAuctions = await prisma.product.findMany({
+                where: { sellerId: userId },
+                orderBy: { createdAt: 'desc' },
+                take: parseInt(limit)
+            });
             
             history.push(...createdAuctions.map(auction => ({
-                id: auction._id,
+                id: auction.id,
                 type: "created",
                 title: auction.title,
-                amount: auction.startingPrice,
+                amount: Number(auction.startingPrice),
                 date: auction.createdAt,
                 status: auction.status,
-                image: auction.images?.url || null
+                image: auction.imageUrl || null
             })));
         }
 
         if (type === "all" || type === "won") {
-            const user = await User.findById(userId).populate('winnings');
-            const wonItems = (user?.winnings || []).filter(Boolean).map(item => ({
-                id: item._id,
+            const wonItems = await prisma.product.findMany({
+                where: { winnerId: userId }
+            });
+            
+            history.push(...wonItems.map(item => ({
+                id: item.id,
                 type: "won",
                 title: item.title,
-                amount: item.currentBid || item.startingPrice,
+                amount: Number(item.currentBid || item.startingPrice),
                 date: item.updatedAt,
                 status: "completed",
-                image: item.images?.url || null
-            }));
-            history.push(...wonItems);
+                image: item.imageUrl || null
+            })));
         }
 
         if (type === "all" || type === "bid") {
-            const userBids = await Bid.find({ bidder: userId })
-                .populate('product')
-                .sort({ createdAt: -1 })
-                .limit(parseInt(limit));
+            const userBids = await prisma.bid.findMany({
+                where: { bidderId: userId },
+                include: { product: true },
+                orderBy: { createdAt: 'desc' },
+                take: parseInt(limit)
+            });
 
             const bidHistory = userBids
                 .filter(bid => bid.product) // skip bids whose product was deleted
                 .map(bid => ({
-                    id: bid._id,
+                    id: bid.id,
                     type: "bid",
                     title: bid.product.title,
-                    amount: bid.amount,
+                    amount: Number(bid.amount),
                     date: bid.createdAt,
                     status: bid.product.status === "Sold" ? "completed" : "active",
-                    image: bid.product.images?.url || null
+                    image: bid.product.imageUrl || null
                 }));
             history.push(...bidHistory);
         }
@@ -309,26 +339,28 @@ exports.getUserWinnings = async (req, res) => {
     try {
         const userId = req.user.id;
 
-        const user = await User.findById(userId).populate('winnings');
+        const wonProducts = await prisma.product.findMany({
+            where: { winnerId: userId }
+        });
         
-        if (!user) {
+        if (!wonProducts) {
             return res.status(404).json({
                 success: false,
                 message: "User not found",
             });
         }
 
-        const winnings = (user.winnings || []).filter(Boolean).map(item => ({
-            id: item._id,
+        const winnings = wonProducts.map(item => ({
+            id: item.id,
             title: item.title,
             description: item.description,
-            finalPrice: item.currentBid || item.startingPrice,
-            originalPrice: item.startingPrice,
-            buyNowPrice: item.buyNowPrice || null,
+            finalPrice: Number(item.currentBid || item.startingPrice),
+            originalPrice: Number(item.startingPrice),
+            buyNowPrice: item.buyNowPrice ? Number(item.buyNowPrice) : null,
             wonDate: item.updatedAt,
-            seller: item.seller,
-            image: item.images?.url || null,
-            category: item.category
+            seller: item.sellerId,
+            image: item.imageUrl || null,
+            category: item.categoryId
         }));
 
         const totalValue = winnings.reduce((sum, item) => sum + item.finalPrice, 0);
@@ -364,13 +396,19 @@ exports.deleteUserAccount = async (req, res) => {
     const userId = req.user.id;
 
     // Delete all bids placed by the user
-    await Bid.deleteMany({ bidder: userId });
+    await prisma.bid.deleteMany({ where: { bidderId: userId } });
 
-    // Optionally delete all products listed by the user
-    await Product.deleteMany({ seller: userId });
+    // Delete all products listed by the user (cascading deletes will handle related bids/watchlist)
+    await prisma.product.deleteMany({ where: { sellerId: userId } });
+
+    // Delete watchlist entries
+    await prisma.watchlist.deleteMany({ where: { userId } });
+
+    // Delete notifications
+    await prisma.notification.deleteMany({ where: { userId } });
 
     // Delete the user
-    await User.findByIdAndDelete(userId);
+    await prisma.user.delete({ where: { id: userId } });
 
     return res.status(200).json({success:true, message: "User account deleted permanently" });
   } catch (error) {
@@ -391,30 +429,40 @@ exports.toggleWatchlist = async (req, res) => {
       });
     }
 
-    const user = await User.findById(userId);
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: "User not found"
+    const parsedProductId = parseInt(productId);
+
+    // Check if already in watchlist
+    const existing = await prisma.watchlist.findUnique({
+      where: {
+        userId_productId: { userId, productId: parsedProductId }
+      }
+    });
+
+    let isAdded = false;
+    if (!existing) {
+      await prisma.watchlist.create({
+        data: { userId, productId: parsedProductId }
+      });
+      isAdded = true;
+    } else {
+      await prisma.watchlist.delete({
+        where: {
+          userId_productId: { userId, productId: parsedProductId }
+        }
       });
     }
 
-    const index = user.watchList.indexOf(productId);
-    let isAdded = false;
-    if (index === -1) {
-      user.watchList.push(productId);
-      isAdded = true;
-    } else {
-      user.watchList.splice(index, 1);
-    }
-
-    await user.save();
+    // Get updated watchlist
+    const watchlist = await prisma.watchlist.findMany({
+      where: { userId },
+      select: { productId: true }
+    });
 
     return res.status(200).json({
       success: true,
       message: isAdded ? "Added to watchlist" : "Removed from watchlist",
       isAdded,
-      watchList: user.watchList
+      watchList: watchlist.map(w => w.productId)
     });
   } catch (error) {
     console.error("Error toggling watchlist:", error);
@@ -429,25 +477,21 @@ exports.toggleWatchlist = async (req, res) => {
 exports.getWatchlist = async (req, res) => {
   try {
     const userId = req.user.id;
-    const user = await User.findById(userId).populate({
-      path: "watchList",
-      populate: {
-        path: "seller",
-        select: "firstName lastName"
+    const watchlistEntries = await prisma.watchlist.findMany({
+      where: { userId },
+      include: {
+        product: {
+          include: {
+            seller: { select: { id: true, firstName: true, lastName: true } }
+          }
+        }
       }
     });
 
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: "User not found"
-      });
-    }
-
-    // Filter out deleted products (null) and products whose seller no longer exists (orphan products)
-    const validWatchlist = (user.watchList || []).filter(
-      (item) => item !== null && item.seller !== null
-    );
+    // Filter out deleted products and products whose seller no longer exists (orphan products)
+    const validWatchlist = watchlistEntries
+      .map(entry => entry.product)
+      .filter(item => item !== null && item.seller !== null);
 
     return res.status(200).json({
       success: true,
@@ -463,5 +507,3 @@ exports.getWatchlist = async (req, res) => {
     });
   }
 };
-
-

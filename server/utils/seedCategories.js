@@ -1,8 +1,7 @@
 // One-time script to populate categories so the Create Auction dropdown
 // isn't empty. Run with: node utils/seedCategories.js
 require('dotenv').config();
-const mongoose = require('mongoose');
-const Category = require('../models/Category');
+const prisma = require('../config/prismaClient');
 
 const categories = [
   { name: "Art & Collectibles", description: "Paintings, sculptures, rare collectibles" },
@@ -14,13 +13,12 @@ const categories = [
 ];
 
 const run = async () => {
-  await mongoose.connect(process.env.MONGODB_URL);
-  console.log("Connected to MongoDB");
+  console.log("Connected to MySQL (Prisma)");
 
   for (const cat of categories) {
-    const exists = await Category.findOne({ name: cat.name });
+    const exists = await prisma.category.findUnique({ where: { name: cat.name } });
     if (!exists) {
-      await Category.create(cat);
+      await prisma.category.create({ data: cat });
       console.log(`Created category: ${cat.name}`);
     } else {
       console.log(`Skipped (already exists): ${cat.name}`);
@@ -28,7 +26,7 @@ const run = async () => {
   }
 
   console.log("Done.");
-  await mongoose.disconnect();
+  await prisma.$disconnect();
   process.exit(0);
 };
 

@@ -258,7 +258,7 @@ const CreateAuction = () => {
                                 >
                                     <option value="" disabled>Choose a Category</option>
                                         {!loading && categories.map((category, index) => (
-                                            <option key={index} value={category?._id}>
+                                            <option key={category?.id || category?._id || index} value={category?.id || category?._id}>
                                                 {category?.name}
                                             </option>
                                         ))}

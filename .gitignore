@@ -5,11 +5,11 @@ node_modules/
 # Environment files
 .env
 **/.env
-
+.env.test
 # Build folders
 dist/
 build/
-
+uploads/
 # Logs
 *.log
 

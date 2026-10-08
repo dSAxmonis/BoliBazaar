@@ -9,6 +9,7 @@ const setupSocket = (server) => {
         cors: {
             origin: [
                 process.env.FRONTEND_URL || 'http://localhost:5173',
+                'http://localhost:5174',
                 'https://boli-bazaar-pearl.vercel.app',
                 'https://bolibazaar.vercel.app',
                 'https://bolibazaar-git-main.vercel.app'

@@ -28,10 +28,10 @@ const EditAuction = () => {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!editAuctionForm || editAuctionForm._id !== auctionId) {
+    if (!editAuctionForm || String(editAuctionForm.id || editAuctionForm._id) !== String(auctionId)) {
       fetchUserAuctions().then((auctions) => {
         if (auctions && Array.isArray(auctions)) {
-          const found = auctions.find((a) => a._id === auctionId);
+          const found = auctions.find((a) => String(a.id || a._id) === String(auctionId));
           if (found) {
             dispatch(setEditAuctionForm(found));
           }
@@ -41,14 +41,14 @@ const EditAuction = () => {
   }, [auctionId, editAuctionForm, dispatch]);
 
   useEffect(() => {
-    if (editAuctionForm && editAuctionForm._id === auctionId) {
+    if (editAuctionForm && String(editAuctionForm.id || editAuctionForm._id) === String(auctionId)) {
       setForm({
         title: editAuctionForm.title || '',
         description: editAuctionForm.description || '',
         startingPrice: editAuctionForm.startingPrice || '',
         auctionEndTime: editAuctionForm.auctionEndTime ? editAuctionForm.auctionEndTime.split('T')[0] : '',
         image: null,
-        preview: editAuctionForm.images?.url || null
+        preview: editAuctionForm.imageUrl || editAuctionForm.images?.url || null
       });
     }
   }, [editAuctionForm, auctionId]);

@@ -163,7 +163,7 @@ const MyProfile = () => {
 
                                 <div className="relative">
                                     <img 
-                                        src={user.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${user.firstName} ${user.lastName}`} 
+                                        src={user.imageUrl || user.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${user.firstName} ${user.lastName}`} 
                                         alt="Profile" 
                                         className="w-32 h-32 rounded-full object-cover shadow-lg border-4 border-white"
                                     />
@@ -343,9 +343,12 @@ const MyProfile = () => {
                                         </div>
                                     ) : watchlistItems.length > 0 ? (
                                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                                            {watchlistItems.map((item) => (
-                                                <div key={item._id} className="border border-slate-100 rounded-xl overflow-hidden hover:shadow-lg transition-all bg-white flex flex-col">
-                                                    <img src={item.images?.url} alt={item.title} className="w-full h-40 object-cover" />
+                                            {watchlistItems.map((item) => {
+                                                const itemId = item.id || item._id;
+                                                const itemImg = item.imageUrl || item.images?.url;
+                                                return (
+                                                <div key={itemId} className="border border-slate-100 rounded-xl overflow-hidden hover:shadow-lg transition-all bg-white flex flex-col">
+                                                    <img src={itemImg} alt={item.title} className="w-full h-40 object-cover" />
                                                     <div className="p-4 flex-1 flex flex-col">
                                                         <h4 className="font-bold text-gray-800 line-clamp-1">{item.title}</h4>
                                                         <p className="text-xs text-gray-500 mt-1 line-clamp-2">{item.description}</p>
@@ -357,10 +360,10 @@ const MyProfile = () => {
                                                             <button
                                                                 onClick={async (e) => {
                                                                     e.preventDefault();
-                                                                    const res = await toggleWatchlist(item._id);
+                                                                    const res = await toggleWatchlist(itemId);
                                                                     if (res) {
                                                                         toast.success("Removed from watchlist");
-                                                                        setWatchlistItems(prev => prev.filter(w => w._id !== item._id));
+                                                                        setWatchlistItems(prev => prev.filter(w => String(w.id || w._id) !== String(itemId)));
                                                                     }
                                                                 }}
                                                                 className="text-xs text-red-500 hover:text-red-700 font-semibold"
@@ -369,14 +372,14 @@ const MyProfile = () => {
                                                             </button>
                                                         </div>
                                                         <button
-                                                            onClick={() => navigate(`/auction/${item._id}`)}
+                                                            onClick={() => navigate(`/auction/${itemId}`)}
                                                             className="w-full mt-4 py-2 bg-gradient-to-r from-blue-600 to-purple-600 text-white text-xs font-semibold rounded-lg hover:from-blue-700 hover:to-purple-700 transition-all"
                                                         >
                                                             View Live Auction
                                                         </button>
                                                     </div>
                                                 </div>
-                                            ))}
+                                            );})}
                                         </div>
                                     ) : (
                                         <div className="text-center py-12">
@@ -415,7 +418,7 @@ const MyProfile = () => {
                                         <div className="space-y-4">
                                             {recentActivity.slice(0, 5).map((activity, index) => (
                                                 <motion.div
-                                                    key={activity._id || index}
+                                                    key={activity.id || activity._id || index}
                                                     initial={{ opacity: 0, y: 10 }}
                                                     animate={{ opacity: 1, y: 0 }}
                                                     transition={{ duration: 0.3, delay: index * 0.1 }}
@@ -527,7 +530,7 @@ const MyProfile = () => {
                         <div className="flex flex-col items-center mb-6">
                             <div className="relative">
                                 <img
-                                    src={editPreview || user.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${editFirstName} ${editLastName}`}
+                                    src={editPreview || user.imageUrl || user.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${editFirstName} ${editLastName}`}
                                     alt="Preview"
                                     className="w-24 h-24 rounded-full object-cover border-4 border-gray-100"
                                 />

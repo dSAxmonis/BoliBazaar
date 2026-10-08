@@ -1,7 +1,7 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const User = require('../models/User');
+const prisma = require('../config/prismaClient');
 const { uploadToCloudinary } = require('../utils/cloudinaryUpload');
 const { cacheSet, cacheGet, cacheDel } = require('../config/redis');
 const { registerUserSchema, loginUserSchema } = require('../config/zodSchemas');
@@ -36,7 +36,7 @@ exports.signup = async (req, res) => {
             });
         }
 
-        const existingUser = await User.findOne({ email });
+        const existingUser = await prisma.user.findUnique({ where: { email } });
         if (existingUser) {
             return res.status(400).json({
                 success: false,
@@ -80,7 +80,8 @@ exports.signup = async (req, res) => {
             lastName,
             email,
             password: hashedPassword,
-            image: imageData,
+            imageUrl: imageData.url,
+            imagePublicId: imageData.public_id,
             role
         });
 
@@ -141,7 +142,7 @@ exports.verifyUser = async (req, res) => {
         }
 
         const userData = JSON.parse(userDataJson);
-        const existingUser = await User.findOne({ email: userData.email });
+        const existingUser = await prisma.user.findUnique({ where: { email: userData.email } });
 
         if (existingUser) {
             return res.status(400).json({
@@ -150,13 +151,16 @@ exports.verifyUser = async (req, res) => {
             });
         }
 
-        const newUser = await User.create({
-            firstName: userData.firstName,
-            lastName: userData.lastName,
-            email: userData.email,
-            password: userData.password,
-            image: userData.image,
-            role: userData.role || "User",
+        const newUser = await prisma.user.create({
+            data: {
+                firstName: userData.firstName,
+                lastName: userData.lastName,
+                email: userData.email,
+                password: userData.password,
+                imageUrl: userData.imageUrl,
+                imagePublicId: userData.imagePublicId,
+                role: userData.role || "User",
+            }
         });
 
         await cacheDel(verifyKey);
@@ -165,7 +169,7 @@ exports.verifyUser = async (req, res) => {
             success: true,
             message: "User verified successfully! Your account has been created.",
             user: {
-                id: newUser._id,
+                id: newUser.id,
                 firstName: newUser.firstName,
                 lastName: newUser.lastName,
                 email: newUser.email,
@@ -201,7 +205,7 @@ exports.login = async (req, res) => {
         const { email, password } = validation.data;
 
         // Check if user exists
-        const user = await User.findOne({ email });
+        const user = await prisma.user.findUnique({ where: { email } });
         if (!user) {
             return res.status(400).json({
                 success: false,
@@ -319,7 +323,7 @@ exports.verifyOtp = async (req, res) => {
         // Delete OTP from Redis
         await cacheDel(otpKey);
 
-        const user = await User.findOne({ email });
+        const user = await prisma.user.findUnique({ where: { email } });
         if (!user) {
             return res.status(404).json({
                 success: false,
@@ -330,7 +334,7 @@ exports.verifyOtp = async (req, res) => {
         // Generate JWT token
         const payload = {
             email: user.email,
-            id: user._id,
+            id: user.id,
             role: user.role
         };
 
@@ -352,11 +356,11 @@ exports.verifyOtp = async (req, res) => {
             message: "User logged in successfully",
             token,
             user: {
-                id: user._id,
+                id: user.id,
                 firstName: user.firstName,
                 lastName: user.lastName,
                 email: user.email,
-                image: user.image,
+                image: { url: user.imageUrl, public_id: user.imagePublicId },
                 role: user.role || "User",
                 token: token
             }
@@ -387,7 +391,7 @@ exports.logout = async (req, res) => {
 exports.getMe = async (req, res) => {
     try {
         const userId = req.user.id;
-        const user = await User.findById(userId);
+        const user = await prisma.user.findUnique({ where: { id: userId } });
 
         if (!user) {
             return res.status(404).json({
@@ -399,12 +403,12 @@ exports.getMe = async (req, res) => {
         return res.status(200).json({
             success: true,
             user: {
-                _id: user._id,
-                id: user._id,
+                _id: user.id,
+                id: user.id,
                 firstName: user.firstName,
                 lastName: user.lastName,
                 email: user.email,
-                image: user.image,
+                image: { url: user.imageUrl, public_id: user.imagePublicId },
                 role: user.role || "User"
             }
         });
@@ -423,7 +427,7 @@ exports.googleCallback = (req, res) => {
         
         const payload = {
             email: req.user.email,
-            id: req.user._id,
+            id: req.user.id,
             role: req.user.role || "User"
         };
 
@@ -442,11 +446,11 @@ exports.googleCallback = (req, res) => {
         res.cookie('token', token, options);
 
         const user = {
-            id: req.user._id,
+            id: req.user.id,
             firstName: req.user.firstName,
             lastName: req.user.lastName,
             email: req.user.email,
-            image: req.user.image,
+            image: { url: req.user.imageUrl, public_id: req.user.imagePublicId },
             role: req.user.role || "User",
             token: token
         };
@@ -510,7 +514,7 @@ exports.createPassword = async (req, res) => {
         }
 
         // Find user
-        const user = await User.findOne({ email });
+        const user = await prisma.user.findUnique({ where: { email } });
         if (!user) {
             return res.status(404).json({
                 success: false,
@@ -520,8 +524,10 @@ exports.createPassword = async (req, res) => {
 
         // Hash the new password
         const hashedPassword = await bcrypt.hash(password, 10);
-        user.password = hashedPassword;
-        await user.save();
+        await prisma.user.update({
+            where: { id: user.id },
+            data: { password: hashedPassword }
+        });
 
         // Delete OTP from Redis
         await cacheDel(otpKey);

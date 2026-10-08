@@ -115,11 +115,15 @@ export function verifyOtp(email, otp, navigate) {
             toast.success("Logged In successfully");
 
             // Extracting image
-            const userImage = response.data.user.image?.url 
-                ? response.data.user.image.url
+            const userImage = response.data.user.imageUrl || response.data.user.image?.url 
+                ? (response.data.user.imageUrl || response.data.user.image.url)
                 : `https://api.dicebear.com/8.x/initials/svg?seed=${response.data.user.firstName} ${response.data.user.lastName}`;
 
-            dispatch(setUser({ ...response.data.user, image: { url: userImage, public_id: response.data.user.image?.public_id || null } }));
+            dispatch(setUser({ 
+                ...response.data.user, 
+                imageUrl: userImage, 
+                image: { url: userImage, public_id: response.data.user.imagePublicId || response.data.user.image?.public_id || null } 
+            }));
 
             // Clean up session storage
             sessionStorage.removeItem("login_email");
@@ -201,11 +205,15 @@ export function googleLogin(navigate, action = "login"){
 
             toast.success(action === "signup" ? "Signup Successful" : "Login Successful");
             
-            const userImage = data.user.image?.url 
-                ? data.user.image.url
+            const userImage = data.user.imageUrl || data.user.image?.url 
+                ? (data.user.imageUrl || data.user.image.url)
                 : `https://api.dicebear.com/8.x/initials/svg?seed=${data.user.firstName}`;
 
-            dispatch(setUser({ ...data.user, image: { url: userImage, public_id: data.user.image?.public_id || null } }));
+            dispatch(setUser({ 
+                ...data.user, 
+                imageUrl: userImage, 
+                image: { url: userImage, public_id: data.user.imagePublicId || data.user.image?.public_id || null } 
+            }));
 
             navigate("/dashboard/my-profile");
         }
@@ -227,11 +235,15 @@ export function getUserSession() {
             const response = await apiConnector("GET", authEndpoints.GET_USER_DETAILS_API);
             
             if (response.data.success) {
-                const userImage = response.data.user.image?.url 
-                    ? response.data.user.image.url
+                const userImage = response.data.user.imageUrl || response.data.user.image?.url 
+                    ? (response.data.user.imageUrl || response.data.user.image.url)
                     : `https://api.dicebear.com/8.x/initials/svg?seed=${response.data.user.firstName} ${response.data.user.lastName}`;
                 
-                dispatch(setUser({ ...response.data.user, image: { url: userImage, public_id: response.data.user.image?.public_id || null } }));
+                dispatch(setUser({ 
+                    ...response.data.user, 
+                    imageUrl: userImage, 
+                    image: { url: userImage, public_id: response.data.user.imagePublicId || response.data.user.image?.public_id || null } 
+                }));
             }
         } catch (error) {
             // If token is invalid or user doesn't exist, this will fail

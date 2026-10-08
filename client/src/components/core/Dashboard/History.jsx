@@ -181,7 +181,7 @@ const History = () => {
                         <div className="space-y-4">
                             {getFilteredHistory().map((item, index) => (
                                 <motion.div
-                                    key={item.id}
+                                    key={item.id || item._id || index}
                                     initial={{ opacity: 0, x: -20 }}
                                     animate={{ opacity: 1, x: 0 }}
                                     exit={{ opacity: 0, x: 20 }}
@@ -194,7 +194,7 @@ const History = () => {
                                                 
                                                 <div className="flex-shrink-0">
                                                     <img 
-                                                        src={item.image || `https://images.unsplash.com/photo-1541961017774-22349e4a1262?w=400`} 
+                                                        src={item.imageUrl || item.image?.url || (typeof item.image === 'string' ? item.image : null) || `https://images.unsplash.com/photo-1541961017774-22349e4a1262?w=400`} 
                                                         alt={item.title}
                                                         className="w-20 h-20 object-cover rounded-xl shadow-md"
                                                     />

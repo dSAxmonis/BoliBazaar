@@ -119,9 +119,12 @@ const Auctions = () => {
           </div>
         ) : filteredAuctions.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
-            {filteredAuctions.map((auction, index) => (
+            {filteredAuctions.map((auction, index) => {
+              const auctionId = auction.id || auction._id;
+              const productImg = auction.imageUrl || auction.images?.url || auctionPng;
+              return (
               <motion.div
-                key={auction._id}
+                key={auctionId}
                 variants={fadeInUp}
                 initial="initial"
                 animate="animate"
@@ -129,7 +132,7 @@ const Auctions = () => {
                 className="bg-white rounded-xl shadow-md hover:shadow-xl hover:-translate-y-2 transition-all duration-300 overflow-hidden flex flex-col"
               >
                 <img
-                  src={auction.images?.url || auctionPng}
+                  src={productImg}
                   alt={auction.title}
                   className="w-full h-48 object-cover"
                 />
@@ -152,14 +155,14 @@ const Auctions = () => {
                     By {auction.seller?.firstName} {auction.seller?.lastName}
                   </span>
                   <Link
-                    to={`/auction/${auction._id}`}
+                    to={`/auction/${auctionId}`}
                     className="mt-auto bg-gradient-to-r from-blue-600 to-purple-600 text-white px-4 py-2 rounded-lg text-center hover:from-blue-700 hover:to-purple-700 transition-all"
                   >
                     View Auction
                   </Link>
                 </div>
               </motion.div>
-            ))}
+            );})}
           </div>
         ) : (
           <div className="flex flex-col items-center mt-20">

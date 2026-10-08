@@ -1,0 +1,106 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  User
+  Admin
+}
+
+enum AuctionStatus {
+  Live
+  Sold
+  Expired
+}
+
+model User {
+  id            Int       @id @default(autoincrement())
+  uid           String?   @unique
+  firstName     String
+  lastName      String
+  email         String    @unique
+  password      String?
+  imageUrl      String?   @db.Text
+  imagePublicId String?
+  role          Role      @default(User)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  products      Product[] @relation("Seller")
+  winnings      Product[] @relation("Winner")
+  bids          Bid[]
+  watchlist     Watchlist[]
+  notifications Notification[]
+}
+
+model Category {
+  id          Int       @id @default(autoincrement())
+  name        String    @unique
+  description String?
+  products    Product[]
+}
+
+model Product {
+  id             Int           @id @default(autoincrement())
+  title          String
+  description    String        @db.Text
+  categoryId     Int?
+  tag            Json?
+  imageUrl       String?      @db.Text
+  imagePublicId  String?
+  sellerId       Int?
+  startingPrice  Decimal       @db.Decimal(12, 2)
+  currentBid     Decimal       @default(0) @db.Decimal(12, 2)
+  buyNowPrice    Decimal?      @db.Decimal(12, 2)
+  auctionEndTime DateTime
+  winnerId       Int?
+  status         AuctionStatus @default(Live)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  category  Category? @relation(fields: [categoryId], references: [id])
+  seller    User?     @relation("Seller", fields: [sellerId], references: [id], onDelete: Cascade)
+  winner    User?     @relation("Winner", fields: [winnerId], references: [id], onDelete: SetNull)
+  bids      Bid[]
+  watchers  Watchlist[]
+
+  @@index([status, auctionEndTime])
+}
+
+model Bid {
+  id        Int      @id @default(autoincrement())
+  productId Int
+  bidderId  Int
+  amount    Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  bidder  User    @relation(fields: [bidderId], references: [id], onDelete: Cascade)
+
+  @@index([productId, amount])
+}
+
+model Watchlist {
+  userId    Int
+  productId Int
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([userId, productId])
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  message   String   @db.Text
+  isRead    Boolean  @default(false)
+  timestamp DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}

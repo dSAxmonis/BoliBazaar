@@ -64,7 +64,7 @@ const Sidebar = () => {
             >
                 <div className="relative">
                     <img 
-                        src={user?.image?.url} 
+                        src={user?.imageUrl || user?.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${user?.firstName} ${user?.lastName}`} 
                         alt="user-img" 
                         className="w-16 h-16 object-cover rounded-2xl shadow-lg border-2 border-white"
                         loading="lazy"

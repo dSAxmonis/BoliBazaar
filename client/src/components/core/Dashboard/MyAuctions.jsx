@@ -40,7 +40,7 @@ const MyAuctions = () => {
            if(response && response.data.success){
                 toast.success("Auction Deleted Successfully");
 
-                setAuctions((prevAuctions) => prevAuctions.filter(auction => auction._id !== auctionId));   
+                setAuctions((prevAuctions) => prevAuctions.filter(auction => String(auction.id || auction._id) !== String(auctionId)));   
            }
         }
         catch(error){
@@ -51,7 +51,7 @@ const MyAuctions = () => {
 
     const handleEdit = (auction) => {
         dispatch(setEditAuctionForm(auction));
-        navigate(`/dashboard/edit-auction/${auction._id}`);
+        navigate(`/dashboard/edit-auction/${auction.id || auction._id}`);
     };
 
     const getStatusColor = (status) => {
@@ -170,9 +170,11 @@ const MyAuctions = () => {
                         </motion.div>
                     ) : (
                         <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
-                            {auctions.map((auction, index) => (
+                            {auctions.map((auction, index) => {
+                                const currentAuctionId = auction.id || auction._id;
+                                return (
                                 <motion.div
-                                    key={auction._id}
+                                    key={currentAuctionId}
                                     initial={{ opacity: 0, y: 20 }}
                                     animate={{ opacity: 1, y: 0 }}
                                     exit={{ opacity: 0, y: -20 }}
@@ -201,7 +203,7 @@ const MyAuctions = () => {
 
                                             <div className="relative">
                                                 <img 
-                                                    src={auction.images?.url} 
+                                                    src={auction.imageUrl || auction.images?.url} 
                                                     alt={auction.title} 
                                                     className="w-full h-48 object-cover rounded-xl shadow-md"
                                                     loading="lazy"
@@ -238,7 +240,7 @@ const MyAuctions = () => {
                                                         variant="outline"
                                                         size="sm"
                                                         disabled={auction.currentBid > 0}
-                                                        onClick={() => handleRemove(auction._id)}
+                                                        onClick={() => handleRemove(currentAuctionId)}
                                                         className="flex-1 flex items-center gap-2 hover:bg-red-50 text-red-600 border-red-200 disabled:opacity-50 disabled:cursor-not-allowed"
                                                     >
                                                         <AiOutlineDelete className="w-4 h-4" />
@@ -254,7 +256,7 @@ const MyAuctions = () => {
                                         </CardContent>
                                     </Card>
                                 </motion.div>
-                            ))}
+                            );})}
             </div>
                     )}
                 </AnimatePresence>

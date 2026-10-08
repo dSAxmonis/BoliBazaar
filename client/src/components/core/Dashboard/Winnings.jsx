@@ -139,7 +139,7 @@ const Winnings = () => {
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                             {winnings.map((item, index) => (
                                 <motion.div
-                                    key={item.id}
+                                    key={item.id || item._id || index}
                                     initial={{ opacity: 0, y: 20 }}
                                     animate={{ opacity: 1, y: 0 }}
                                     exit={{ opacity: 0, y: -20 }}
@@ -171,7 +171,7 @@ const Winnings = () => {
                                         <CardContent className="space-y-4">
                                             <div className="relative">
                                                 <img 
-                                                    src={item.image.url || `https://images.unsplash.com/photo-1541961017774-22349e4a1262?w=400`} 
+                                                    src={item.imageUrl || item.image?.url || item.images?.url || (typeof item.image === 'string' ? item.image : null) || `https://images.unsplash.com/photo-1541961017774-22349e4a1262?w=400`} 
                                                     alt={item.title}
                                                     className="w-full h-48 object-cover rounded-xl shadow-md"
                                                     loading="lazy"

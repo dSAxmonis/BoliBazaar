@@ -46,7 +46,7 @@ const AuctionDetails = () => {
         try {
           const watchlist = await fetchWatchlist();
           if (watchlist && Array.isArray(watchlist)) {
-            const watched = watchlist.some(item => item._id === auctionId);
+            const watched = watchlist.some(item => String(item.id || item._id) === String(auctionId));
             setIsWatched(watched);
           }
         } catch (error) {
@@ -99,20 +99,30 @@ const AuctionDetails = () => {
 
         const incomingBid = payload.bid || payload;
 
+        const bidderId = incomingBid.userId || incomingBid.bidderId || incomingBid.bidder?.id || incomingBid.bidder?._id || incomingBid.user?.id || incomingBid.user?._id || `u_${incomingBid.bidderEmail || 'anon'}`;
+        const bidderImg = incomingBid.imageUrl || incomingBid.image || incomingBid.user?.imageUrl || incomingBid.user?.image || incomingBid.bidder?.imageUrl || incomingBid.bidder?.image || '';
+
         const bidderData = incomingBid.bidder || incomingBid.user || {
-          _id: incomingBid.userId || incomingBid.bidderId || `u_${incomingBid.bidderEmail || 'anon'}`,
+          id: bidderId,
+          _id: bidderId,
           firstName: incomingBid.firstName || incomingBid.user?.firstName || (incomingBid.bidderEmail ? incomingBid.bidderEmail.split('@')[0] : 'Anonymous'),
           lastName: incomingBid.lastName || incomingBid.user?.lastName || '',
-          image: incomingBid.image || incomingBid.user?.image || ''
+          imageUrl: typeof bidderImg === 'string' ? bidderImg : bidderImg?.url || '',
+          image: typeof bidderImg === 'string' ? { url: bidderImg, public_id: null } : bidderImg
         };
 
         // If image is a string instead of {url, public_id}, standardise it
         if (typeof bidderData.image === 'string') {
           bidderData.image = { url: bidderData.image, public_id: null };
         }
+        if (!bidderData.imageUrl && bidderData.image?.url) {
+          bidderData.imageUrl = bidderData.image.url;
+        }
 
+        const bidId = incomingBid.id || incomingBid._id || `bid_${Date.now()}`;
         const normalizedBid = {
-          _id: incomingBid._id || `bid_${Date.now()}`,
+          id: bidId,
+          _id: bidId,
           amount: incomingBid.amount ?? incomingBid.bidAmount ?? 0,
           bidder: bidderData,
           createdAt: incomingBid.createdAt || new Date().toISOString()
@@ -121,7 +131,7 @@ const AuctionDetails = () => {
         setAuctionData(prev => {
           if (!prev) return prev;
 
-          const exists = prev.bids?.some(b => b._id === normalizedBid._id);
+          const exists = prev.bids?.some(b => String(b.id || b._id) === String(bidId));
           if (exists) {
             if (normalizedBid.amount > (prev.currentBid ?? 0)) {
               return { ...prev, currentBid: normalizedBid.amount };
@@ -138,7 +148,7 @@ const AuctionDetails = () => {
           return updated;
         });
 
-        setHighlightBidId(normalizedBid._id);
+        setHighlightBidId(bidId);
         setTimeout(() => setHighlightBidId(null), 2200);
       } catch (err) {
         console.error("Error normalizing socket payload", err);
@@ -185,7 +195,7 @@ const AuctionDetails = () => {
                 productId: auctionId,
                 bidAmount: data.bidAmount,
                 bidderEmail: user.email,
-                productCreatorId: auctionData.seller._id
+                productCreatorId: auctionData.seller?.id || auctionData.seller?._id
             })
         } catch (emitErr) {
           console.log("EMIT ERROR", emitErr);
@@ -206,7 +216,7 @@ const AuctionDetails = () => {
     setLoading(true);
     try {
       const parsed = Number(data.bidAmount);
-      const response = await editBid(editingBid._id, parsed);
+      const response = await editBid(editingBid.id || editingBid._id, parsed);
       if (response) {
         setIsEditModalOpen(false);
         setEditingBid(null);
@@ -265,7 +275,7 @@ const AuctionDetails = () => {
             whileHover={{ scale: 1.02 }}
           >
             <img
-              src={auctionData?.images?.url}
+              src={auctionData?.imageUrl || auctionData?.images?.url}
               alt='product-img'
               loading='lazy'
               className='w-full h-[420px] object-cover'
@@ -281,7 +291,7 @@ const AuctionDetails = () => {
 
             <div className='flex gap-3 items-center mt-3'>
               <img
-                src={auctionData?.seller?.image?.url}
+                src={auctionData?.seller?.imageUrl || auctionData?.seller?.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${auctionData?.seller?.firstName}`}
                 alt='user-img'
                 loading='lazy'
                 className='w-[30px] h-[30px] object-cover rounded-full border border-white/20'
@@ -317,12 +327,12 @@ const AuctionDetails = () => {
             <div className='flex justify-between mt-6 items-center bg-gradient-to-r from-blue-600 to-purple-600 p-4 rounded-xl'>
               <div className='flex -space-x-3'>
                 {auctionData?.bids && auctionData.bids.length > 0 ? (
-                  [...new Map(auctionData?.bids?.map(bid => [bid?.bidder?._id, bid?.bidder])).values()]
+                  [...new Map(auctionData?.bids?.map(bid => [bid?.bidder?.id || bid?.bidder?._id, bid?.bidder])).values()]
                     .slice(0, 3)
-                    .map((user, idx) => (
+                    .map((bidderUser, idx) => (
                       <motion.img
-                        key={user?._id}
-                        src={user?.image?.url}
+                        key={bidderUser?.id || bidderUser?._id || idx}
+                        src={bidderUser?.imageUrl || bidderUser?.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${bidderUser?.firstName}`}
                         alt='user-avatar'
                         className='w-9 h-9 rounded-full object-cover border-2 border-white bg-white shadow-md'
                         style={{ zIndex: 10 - idx }}
@@ -341,13 +351,15 @@ const AuctionDetails = () => {
 
             {(() => {
               if (!auctionData?.bids?.length || !user) return null;
-              if (user?.id === auctionData?.seller?._id || user?._id === auctionData?.seller?._id) return null;
+              const sellerId = auctionData?.seller?.id ?? auctionData?.seller?._id;
+              const currentUserId = user?.id ?? user?._id;
+              if (String(currentUserId) === String(sellerId)) return null;
               
-              const userId = user?.id || user?._id;
-              const hasUserBid = auctionData.bids.some(bid => bid?.bidder?._id === userId);
+              const hasUserBid = auctionData.bids.some(bid => String(bid?.bidder?.id ?? bid?.bidder?._id) === String(currentUserId));
               const highestBid = bidsSortedDesc[0];
+              const highestBidderId = highestBid?.bidder?.id ?? highestBid?.bidder?._id;
               
-              if (hasUserBid && highestBid?.bidder?._id !== userId) {
+              if (hasUserBid && String(highestBidderId) !== String(currentUserId)) {
                 return (
                   <motion.div
                     className="text-red-500 font-semibold mt-4 flex gap-3 items-center"
@@ -362,7 +374,7 @@ const AuctionDetails = () => {
               return null;
             })()}
 
-            {user?.id === auctionData?.seller?._id ? (
+            {String(user?.id ?? user?._id) === String(auctionData?.seller?.id ?? auctionData?.seller?._id) ? (
               <div className="mt-6 p-4 rounded-xl border border-blue-200 bg-blue-50/50 flex flex-col gap-3">
                 <span className="text-sm font-bold text-blue-700">You are the seller of this auction listing</span>
                 {auctionData?.currentBid > 0 ? (
@@ -374,7 +386,7 @@ const AuctionDetails = () => {
                     <button
                       onClick={() => {
                         dispatch(setEditAuctionForm(auctionData));
-                        navigate(`/dashboard/edit-auction/${auctionData._id}`);
+                        navigate(`/dashboard/edit-auction/${auctionData.id || auctionData._id}`);
                       }}
                       className="cursor-pointer bg-blue-600 hover:bg-blue-700 transition-all px-6 py-2 rounded-lg text-white font-medium text-sm"
                     >
@@ -384,7 +396,7 @@ const AuctionDetails = () => {
                       onClick={async () => {
                         if (window.confirm("Are you sure you want to delete this auction?")) {
                           try {
-                            const res = await deleteAuction(auctionData._id);
+                            const res = await deleteAuction(auctionData.id || auctionData._id);
                             if (res) {
                               toast.success("Auction deleted successfully");
                               navigate("/dashboard/my-auctions");
@@ -402,13 +414,14 @@ const AuctionDetails = () => {
                 )}
               </div>
             ) : (
-              user?.id !== auctionData?.seller?._id && (
+              String(user?.id ?? user?._id) !== String(auctionData?.seller?.id ?? auctionData?.seller?._id) && (
                 <div className="flex gap-4 items-center flex-wrap">
                   {(() => {
-                    const userBid = auctionData?.bids?.find(bid => bid?.bidder?._id === user?.id);
+                    const currentUserId = user?.id ?? user?._id;
+                    const userBid = auctionData?.bids?.find(bid => String(bid?.bidder?.id ?? bid?.bidder?._id) === String(currentUserId));
                     return userBid ? (
                       <motion.button
-                        onClick={() => handleDeleteBid(userBid._id)}
+                        onClick={() => handleDeleteBid(userBid.id || userBid._id)}
                         className='mt-4 cursor-pointer bg-red-600 hover:bg-red-700 transition-all px-10 py-2 rounded-lg text-white font-medium'
                         whileHover={{ scale: 1.04 }}
                         whileTap={{ scale: 0.98 }}
@@ -461,12 +474,12 @@ const AuctionDetails = () => {
             <div className='flex items-center mt-2'>
               <div className='flex -space-x-3'>
                 {auctionData?.bids && auctionData.bids.length > 0 ? (
-                  [...new Map(auctionData.bids.map(bid => [bid?.bidder?._id, bid?.bidder])).values()]
+                  [...new Map(auctionData.bids.map(bid => [bid?.bidder?.id || bid?.bidder?._id, bid?.bidder])).values()]
                     .slice(0, 3)
-                    .map((user, idx) => (
+                    .map((bidderUser, idx) => (
                       <motion.img
-                        key={user?._id}
-                        src={user?.image?.url}
+                        key={bidderUser?.id || bidderUser?._id || idx}
+                        src={bidderUser?.imageUrl || bidderUser?.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${bidderUser?.firstName}`}
                         alt='user-avatar'
                         className='w-7 h-7 rounded-full object-cover border-2 border-white bg-white shadow-md'
                         style={{ zIndex: 10 - idx }}
@@ -516,10 +529,13 @@ const AuctionDetails = () => {
                 [...auctionData?.bids]
                   .sort((a, b) => b.amount - a.amount)  
                   .map((bid, index) => {
-                  const isHighlighted = highlightBidId && bid?._id === highlightBidId;
+                  const currentBidId = bid?.id || bid?._id;
+                  const isHighlighted = highlightBidId && String(currentBidId) === String(highlightBidId);
+                  const bidderId = bid?.bidder?.id || bid?.bidder?._id;
+                  const currentUserId = user?.id || user?._id;
                   return (
                     <motion.div
-                      key={bid?._id || index}
+                      key={currentBidId || index}
                       layout
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
@@ -530,7 +546,7 @@ const AuctionDetails = () => {
                     >
                       <div className='flex gap-4 items-center'>
                         <motion.img
-                          src={bid?.bidder?.image?.url}
+                          src={bid?.bidder?.imageUrl || bid?.bidder?.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${bid?.bidder?.firstName}`}
                           alt='user-img'
                           loading='lazy'
                           className='w-[40px] h-[40px] object-cover rounded-full border border-gray-200'
@@ -551,12 +567,12 @@ const AuctionDetails = () => {
                           ${bid?.amount}
                         </motion.div>
 
-                        {user?.id === bid?.bidder?._id && (
+                        {currentUserId && String(currentUserId) === String(bidderId) && (
                           <div className='flex gap-2 items-center'>
                             <motion.button onClick={() => { setEditingBid(bid); setIsEditModalOpen(true); }} className='p-2 hover:bg-black/5 rounded-full transition-all' whileHover={{ rotate: 8 }}>
                               <FiEdit2 className='text-[#E2FE26] text-xl' />
                             </motion.button>
-                            <motion.button onClick={() => handleDeleteBid(bid._id)} className='p-2 hover:bg-black/5 rounded-full transition-all' whileHover={{ rotate: -8 }}>
+                            <motion.button onClick={() => handleDeleteBid(currentBidId)} className='p-2 hover:bg-black/5 rounded-full transition-all' whileHover={{ rotate: -8 }}>
                               <FiTrash2 className='text-red-500 text-xl' />
                             </motion.button>
                           </div>
