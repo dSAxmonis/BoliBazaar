@@ -163,9 +163,14 @@ const MyProfile = () => {
 
                                 <div className="relative">
                                     <img 
-                                        src={user.imageUrl || user.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${user.firstName} ${user.lastName}`} 
+                                        src={user.imageUrl || user.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${user.firstName || 'User'} ${user.lastName || ''}`} 
                                         alt="Profile" 
+                                        referrerPolicy="no-referrer"
                                         className="w-32 h-32 rounded-full object-cover shadow-lg border-4 border-white"
+                                        onError={(e) => {
+                                            e.currentTarget.onerror = null;
+                                            e.currentTarget.src = `https://api.dicebear.com/8.x/initials/svg?seed=${user.firstName || 'User'} ${user.lastName || ''}`;
+                                        }}
                                     />
                                     <div className="absolute -bottom-2 -right-2 w-8 h-8 bg-green-500 rounded-full border-4 border-white"></div>
                                     <button
@@ -530,9 +535,14 @@ const MyProfile = () => {
                         <div className="flex flex-col items-center mb-6">
                             <div className="relative">
                                 <img
-                                    src={editPreview || user.imageUrl || user.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${editFirstName} ${editLastName}`}
+                                    src={editPreview || user.imageUrl || user.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${editFirstName || 'User'} ${editLastName || ''}`}
                                     alt="Preview"
+                                    referrerPolicy="no-referrer"
                                     className="w-24 h-24 rounded-full object-cover border-4 border-gray-100"
+                                    onError={(e) => {
+                                        e.currentTarget.onerror = null;
+                                        e.currentTarget.src = `https://api.dicebear.com/8.x/initials/svg?seed=${editFirstName || 'User'} ${editLastName || ''}`;
+                                    }}
                                 />
                                 <button
                                     type="button"

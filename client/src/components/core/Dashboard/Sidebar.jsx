@@ -64,10 +64,15 @@ const Sidebar = () => {
             >
                 <div className="relative">
                     <img 
-                        src={user?.imageUrl || user?.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${user?.firstName} ${user?.lastName}`} 
+                        src={user?.imageUrl || user?.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${user?.firstName || 'User'} ${user?.lastName || ''}`} 
                         alt="user-img" 
+                        referrerPolicy="no-referrer"
                         className="w-16 h-16 object-cover rounded-2xl shadow-lg border-2 border-white"
                         loading="lazy"
+                        onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = `https://api.dicebear.com/8.x/initials/svg?seed=${user?.firstName || 'User'} ${user?.lastName || ''}`;
+                        }}
                     />
                     <div className="absolute -bottom-1 -right-1 w-4 h-4 bg-green-500 rounded-full border-2 border-white"></div>
                 </div>

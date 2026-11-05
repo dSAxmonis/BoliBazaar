@@ -294,6 +294,7 @@ const AuctionDetails = () => {
                 src={auctionData?.seller?.imageUrl || auctionData?.seller?.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${auctionData?.seller?.firstName}`}
                 alt='user-img'
                 loading='lazy'
+                referrerPolicy='no-referrer'
                 className='w-[30px] h-[30px] object-cover rounded-full border border-white/20'
               />
               <p className='text-black font-medium'>
@@ -334,6 +335,7 @@ const AuctionDetails = () => {
                         key={bidderUser?.id || bidderUser?._id || idx}
                         src={bidderUser?.imageUrl || bidderUser?.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${bidderUser?.firstName}`}
                         alt='user-avatar'
+                        referrerPolicy='no-referrer'
                         className='w-9 h-9 rounded-full object-cover border-2 border-white bg-white shadow-md'
                         style={{ zIndex: 10 - idx }}
                         whileHover={{ scale: 1.08 }}
@@ -481,6 +483,7 @@ const AuctionDetails = () => {
                         key={bidderUser?.id || bidderUser?._id || idx}
                         src={bidderUser?.imageUrl || bidderUser?.image?.url || `https://api.dicebear.com/8.x/initials/svg?seed=${bidderUser?.firstName}`}
                         alt='user-avatar'
+                        referrerPolicy='no-referrer'
                         className='w-7 h-7 rounded-full object-cover border-2 border-white bg-white shadow-md'
                         style={{ zIndex: 10 - idx }}
                         whileHover={{ scale: 1.08 }}
