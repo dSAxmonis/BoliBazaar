@@ -1,7 +1,8 @@
 import axios from "axios";
 
 export const axiosInstance = axios.create({
-    withCredentials:true
+    withCredentials: true,
+    timeout: 8000
 });
 
 // Auto-handle 401 Unauthorized errors (expired session) by redirecting to login
@@ -21,12 +22,13 @@ axiosInstance.interceptors.response.use(
     }
 );
 
-export const apiConnector = (method, url, bodyData, headers, params) => {
+export const apiConnector = (method, url, bodyData, headers, params, extraConfig = {}) => {
     return axiosInstance({
         method:`${method}`,
         url:`${url}`,
         data: bodyData ? bodyData : null,
         headers: headers ? headers : {},
-        params: params ? params : null
+        params: params ? params : null,
+        ...extraConfig
     });
 }

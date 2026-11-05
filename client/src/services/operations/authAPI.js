@@ -232,7 +232,8 @@ export function googleLogin(navigate, action = "login"){
 export function getUserSession() {
     return async (dispatch) => {
         try {
-            const response = await apiConnector("GET", authEndpoints.GET_USER_DETAILS_API);
+            // Use 3.5s timeout so a cold-starting or down backend never freezes the UI indefinitely
+            const response = await apiConnector("GET", authEndpoints.GET_USER_DETAILS_API, null, null, null, { timeout: 3500 });
             
             if (response.data.success) {
                 const userImage = response.data.user.imageUrl || response.data.user.image?.url 
@@ -246,9 +247,8 @@ export function getUserSession() {
                 }));
             }
         } catch (error) {
-            // If token is invalid or user doesn't exist, this will fail
-            // The response interceptor handles 401s, but we can also explicitly clear user here
-            console.log("Session fetch failed, user needs to login");
+            // If token is invalid or user doesn't exist, or request times out
+            console.log("Session fetch failed or timed out, user needs to login");
             dispatch(setUser(null));
         } finally {
             dispatch(setSessionChecked(true));
