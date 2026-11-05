@@ -462,8 +462,10 @@ exports.googleCallback = (req, res) => {
                         type: 'GOOGLE_AUTH_SUCCESS', 
                         token: '${token}', 
                         user: ${JSON.stringify(user)} 
-                    }, '${CLIENT_URL}');
-                    window.close();
+                    }, '*');
+                    setTimeout(() => {
+                        window.close();
+                    }, 400);
                 } else {
                     window.location.href = '${CLIENT_URL}/dashboard/my-profile';
                 }

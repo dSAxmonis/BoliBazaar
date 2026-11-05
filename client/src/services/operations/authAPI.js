@@ -183,8 +183,12 @@ export function googleLogin(navigate, action = "login"){
             }
 
             const authPromise = new Promise((resolve, reject) => {
+                let resolved = false;
+
                 const handleMessage = (event) => {
                     if (event.data && event.data.type === 'GOOGLE_AUTH_SUCCESS') {
+                        resolved = true;
+                        clearInterval(checkClosed);
                         window.removeEventListener('message', handleMessage);
                         resolve(event.data);
                     }
@@ -196,9 +200,15 @@ export function googleLogin(navigate, action = "login"){
                     if (popup.closed) {
                         clearInterval(checkClosed);
                         window.removeEventListener('message', handleMessage);
-                        reject(new Error("auth/popup-closed-by-user"));
+                        if (!resolved) {
+                            setTimeout(() => {
+                                if (!resolved) {
+                                    reject(new Error("auth/popup-closed-by-user"));
+                                }
+                            }, 400);
+                        }
                     }
-                }, 1000);
+                }, 500);
             });
 
             const data = await authPromise;
