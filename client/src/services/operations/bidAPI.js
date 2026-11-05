@@ -8,7 +8,7 @@ export const placeBid = async (bidData) => {
     const toastId = toast.loading("Loading...");
     console.log("BID DATA", bidData);
     //console.log("FORMDATA", [...formData.entries()]);
-    let result = [];
+    let result = null;
 
     try{
         const response = await apiConnector("POST", PLACE_BID, bidData);
@@ -19,7 +19,7 @@ export const placeBid = async (bidData) => {
             throw new Error(response.data.message);
         }
 
-        result = response.data.newBid;
+        result = response.data.bid || response.data.newBid;
         toast.success("Bid Placed");
     }
     catch(error){
@@ -37,7 +37,7 @@ export const placeBid = async (bidData) => {
 
 export const editBid = async (bidId, newAmount) => {
     const toastId = toast.loading("Loading...");
-    let result = [];
+    let result = null;
 
     try {
         const response = await apiConnector("PUT", `${EDIT_BID}/${bidId}`, { bidAmount: newAmount });
@@ -46,7 +46,7 @@ export const editBid = async (bidId, newAmount) => {
             throw new Error(response.data.message);
         }
 
-        result = response.data.updatedBid;
+        result = response.data.bid || response.data.updatedBid;
         toast.success("Bid Updated Successfully");
     } catch (error) {
         console.log("ERROR UPDATING BID", error);
@@ -60,7 +60,7 @@ export const editBid = async (bidId, newAmount) => {
 export const deleteBid = async (bidId) => {
     const toastId = toast.loading("Loading...");
     //console.log("BID ID IN FRONTEND", bidId);
-    let result = [];
+    let result = null;
 
     try {
         const response = await apiConnector("DELETE", `${DELETE_BID}/${bidId}`);

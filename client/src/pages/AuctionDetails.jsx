@@ -183,7 +183,7 @@ const AuctionDetails = () => {
 
         setAuctionData(prev => prev ? ({
           ...prev,
-          currentBid: Math.max(prev.currentBid ?? 0, response.bidAmount ?? bidData.bidAmount),
+          currentBid: Math.max(prev.currentBid ?? 0, response.bidAmount ?? response.amount ?? bidData.bidAmount),
           bids: [...(prev.bids || []), response]
         }) : prev);
 

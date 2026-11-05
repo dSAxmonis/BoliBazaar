@@ -1,5 +1,12 @@
 {
-  "dependencies": {
-    "firebase": "^12.16.0"
+  "name": "bolibazaar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BoliBazaar - Real-Time Auction Platform",
+  "scripts": {
+    "client": "npm --prefix client run dev",
+    "server": "npm --prefix server run dev",
+    "build": "npm --prefix client run build",
+    "studio": "npm --prefix server run studio"
   }
 }
