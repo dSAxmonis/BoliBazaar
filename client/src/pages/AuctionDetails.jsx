@@ -91,75 +91,47 @@ const AuctionDetails = () => {
     const socket = getSocket();
     socketRef.current = socket;
 
-    const onNewBid = (payload) => {
+    const isThisAuction = (payload) =>
+      payload && String(payload.productId) === String(auctionId);
+
+    // The server broadcasts "productUpdate" after every bid change and
+    // "auctionEnded" when the cron closes an auction. Re-fetch so the bid
+    // list, bidder details and status all come from the database.
+    const refresh = async () => {
       try {
-        if (!payload) return;
-        const productId = payload.productId || payload.productId === 0 ? payload.productId : null;
-        if (productId && productId.toString() !== auctionId?.toString()) return;
-
-        const incomingBid = payload.bid || payload;
-
-        const bidderId = incomingBid.userId || incomingBid.bidderId || incomingBid.bidder?.id || incomingBid.bidder?._id || incomingBid.user?.id || incomingBid.user?._id || `u_${incomingBid.bidderEmail || 'anon'}`;
-        const bidderImg = incomingBid.imageUrl || incomingBid.image || incomingBid.user?.imageUrl || incomingBid.user?.image || incomingBid.bidder?.imageUrl || incomingBid.bidder?.image || '';
-
-        const bidderData = incomingBid.bidder || incomingBid.user || {
-          id: bidderId,
-          _id: bidderId,
-          firstName: incomingBid.firstName || incomingBid.user?.firstName || (incomingBid.bidderEmail ? incomingBid.bidderEmail.split('@')[0] : 'Anonymous'),
-          lastName: incomingBid.lastName || incomingBid.user?.lastName || '',
-          imageUrl: typeof bidderImg === 'string' ? bidderImg : bidderImg?.url || '',
-          image: typeof bidderImg === 'string' ? { url: bidderImg, public_id: null } : bidderImg
-        };
-
-        // If image is a string instead of {url, public_id}, standardise it
-        if (typeof bidderData.image === 'string') {
-          bidderData.image = { url: bidderData.image, public_id: null };
-        }
-        if (!bidderData.imageUrl && bidderData.image?.url) {
-          bidderData.imageUrl = bidderData.image.url;
-        }
-
-        const bidId = incomingBid.id || incomingBid._id || `bid_${Date.now()}`;
-        const normalizedBid = {
-          id: bidId,
-          _id: bidId,
-          amount: incomingBid.amount ?? incomingBid.bidAmount ?? 0,
-          bidder: bidderData,
-          createdAt: incomingBid.createdAt || new Date().toISOString()
-        };
-
-        setAuctionData(prev => {
-          if (!prev) return prev;
-
-          const exists = prev.bids?.some(b => String(b.id || b._id) === String(bidId));
-          if (exists) {
-            if (normalizedBid.amount > (prev.currentBid ?? 0)) {
-              return { ...prev, currentBid: normalizedBid.amount };
-            }
-            return prev;
-          }
-
-          const newBids = [...(prev.bids || []), normalizedBid];
-          const updated = {
-            ...prev,
-            bids: newBids,
-            currentBid: Math.max(prev.currentBid ?? 0, normalizedBid.amount)
-          };
-          return updated;
-        });
-
-        setHighlightBidId(bidId);
-        setTimeout(() => setHighlightBidId(null), 2200);
+        const res = await fetchAuctionDetails(auctionId);
+        if (res) setAuctionData(res);
+        return res;
       } catch (err) {
-        console.error("Error normalizing socket payload", err);
+        console.error("Error refreshing auction after socket event", err);
       }
     };
 
-    socket.on('newBid', onNewBid);
+    const onProductUpdate = async (payload) => {
+      if (!isThisAuction(payload)) return;
+      // Show the new price immediately, then load the full bid list.
+      setAuctionData(prev => prev ? { ...prev, currentBid: payload.currentBid } : prev);
+      const fresh = await refresh();
+      // Highlight the new leading bid.
+      const top = (fresh?.bids || []).reduce(
+        (best, b) => (!best || Number(b.amount) > Number(best.amount) ? b : best), null
+      );
+      if (!top) return;
+      setHighlightBidId(top.id || top._id);
+      setTimeout(() => setHighlightBidId(null), 2200);
+    };
 
-    // Cleanup
+    const onAuctionEnded = (payload) => {
+      if (!isThisAuction(payload)) return;
+      refresh();
+    };
+
+    socket.on('productUpdate', onProductUpdate);
+    socket.on('auctionEnded', onAuctionEnded);
+
     return () => {
-      socket.off('newBid', onNewBid);
+      socket.off('productUpdate', onProductUpdate);
+      socket.off('auctionEnded', onAuctionEnded);
       socketRef.current = null;
     };
   }, [auctionId]);
@@ -189,17 +161,6 @@ const AuctionDetails = () => {
 
         const updatedAuction = await fetchAuctionDetails(auctionId);
         setAuctionData(updatedAuction);
-
-        try {
-            getSocket().emit("newBid", {
-                productId: auctionId,
-                bidAmount: data.bidAmount,
-                bidderEmail: user.email,
-                productCreatorId: auctionData.seller?.id || auctionData.seller?._id
-            })
-        } catch (emitErr) {
-          console.log("EMIT ERROR", emitErr);
-        }
 
         toast.success("Bid placed successfully!");
       }
