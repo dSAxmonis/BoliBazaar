@@ -2,7 +2,7 @@ const express = require('express');
 const Router = express.Router();
 const { upload } = require('../utils/cloudinaryUpload');
 
-const { authMiddleware } = require('../middlewares/authMiddleware');
+const { authMiddleware, isAdmin } = require('../middlewares/authMiddleware');
 
 //controllers
 const { createCategory, fetchAllCategory, fetchAllCategoryPosts } = require('../controllers/category');
@@ -10,7 +10,7 @@ const { createAuction, fetchAllUserAuctions, deleteAuction, fetchAuctions, fetch
 const { getNotifications, markNotificationRead, clearNotification } = require('../controllers/notification');
 
 //routes for category
-Router.post('/createCategory', authMiddleware, createCategory);
+Router.post('/createCategory', authMiddleware, isAdmin, createCategory);
 
 Router.get('/getAllCategories', fetchAllCategory);
 

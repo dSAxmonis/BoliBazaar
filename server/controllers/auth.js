@@ -9,6 +9,29 @@ const sendEmail = require('../utils/sendEmail');
 const { verifyEmailHtml } = require('../templates/verifyEmailHtml');
 const { getOtpHtml } = require('../templates/getOtpHtml');
 
+// Returning an OTP or verification link in the API response is only a
+// local-development convenience for when SMTP is not configured. In
+// production it would let anyone who knows an email address skip the inbox
+// check entirely, so there we fail instead.
+const isProductionEnv = () =>
+    process.env.NODE_ENV === "production" || process.env.NODE_ENV === "deployement";
+
+// Cryptographically secure 6-digit OTP (Math.random is predictable).
+const generateOtp = () => crypto.randomInt(100000, 1000000).toString();
+
+// Constant-time comparison so response timing doesn't leak how many digits matched.
+const otpMatches = (stored, given) => {
+    const a = Buffer.from(String(stored));
+    const b = Buffer.from(String(given));
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
+const emailFailedResponse = (res) =>
+    res.status(503).json({
+        success: false,
+        message: "We couldn't send the email right now. Please try again in a few minutes."
+    });
+
 exports.signup = async (req, res) => {
     try {
         const validation = registerUserSchema.safeParse(req.body);
@@ -27,7 +50,8 @@ exports.signup = async (req, res) => {
             });
         }
 
-        const { firstName, lastName, email, password, role } = validation.data;
+        const { firstName, lastName, email, password } = validation.data;
+        const role = "User"; // never trust a role sent by the client
 
         if (password !== req.body.confirmPassword) {
             return res.status(400).json({
@@ -98,7 +122,11 @@ exports.signup = async (req, res) => {
                 message: "Registration successful. Please verify your email."
             });
         } catch (mailError) {
-            console.error("[signup] Email delivery failed, providing fallback:", mailError);
+            console.error("[signup] Email delivery failed:", mailError);
+            if (isProductionEnv()) {
+                await cacheDel(verifyKey);
+                return emailFailedResponse(res);
+            }
             const fallbackLink = `/token/${encodeURIComponent(verifyToken)}`;
             return res.status(201).json({
                 success: true,
@@ -215,7 +243,7 @@ exports.login = async (req, res) => {
 
         if (!user.password) {
             // Generate OTP for creating password
-            const otp = Math.floor(100000 + Math.random() * 900000).toString();
+            const otp = generateOtp();
             const otpKey = `create-password-otp:${email}`;
 
             // Store OTP in Redis for 5 minutes
@@ -238,7 +266,11 @@ exports.login = async (req, res) => {
                     message: "A password creation OTP has been sent to your email."
                 });
             } catch (mailError) {
-                console.error("[login] Create password OTP email delivery failed, providing fallback:", mailError);
+                console.error("[login] Create password OTP email delivery failed:", mailError);
+                if (isProductionEnv()) {
+                    await cacheDel(otpKey);
+                    return emailFailedResponse(res);
+                }
                 return res.status(200).json({
                     success: true,
                     isGoogleAccountWithoutPassword: true,
@@ -258,7 +290,7 @@ exports.login = async (req, res) => {
         }
 
         // Generate OTP
-        const otp = Math.floor(100000 + Math.random() * 900000).toString();
+        const otp = generateOtp();
         const otpKey = `otp:${email}`;
 
         // Store OTP in Redis for 5 minutes
@@ -274,7 +306,11 @@ exports.login = async (req, res) => {
                 message: "An OTP has been sent to your email"
             });
         } catch (mailError) {
-            console.error("[login] OTP email delivery failed, providing fallback:", mailError);
+            console.error("[login] OTP email delivery failed:", mailError);
+            if (isProductionEnv()) {
+                await cacheDel(otpKey);
+                return emailFailedResponse(res);
+            }
             return res.status(200).json({
                 success: true,
                 message: `An OTP has been sent (Mock OTP fallback: ${otp})`,
@@ -313,7 +349,7 @@ exports.verifyOtp = async (req, res) => {
 
         const storedOtp = JSON.parse(storedOtpString);
         
-        if (storedOtp !== otp) {
+        if (!otpMatches(storedOtp, otp)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid OTP"
@@ -508,7 +544,7 @@ exports.createPassword = async (req, res) => {
         }
 
         const storedOtp = JSON.parse(storedOtpJson);
-        if (storedOtp !== otp) {
+        if (!otpMatches(storedOtp, otp)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid OTP"

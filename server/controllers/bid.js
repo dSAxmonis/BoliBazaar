@@ -1,124 +1,144 @@
 const prisma = require("../config/prismaClient");
-const { getIo, getConnectedUsers } = require("../socket/socket.js");
+const { getIo, emitToUser } = require("../socket/socket.js");
+
+// Thrown inside a transaction when the conditional update matched no row,
+// i.e. another bid got there first or the auction closed meanwhile.
+class BidConflictError extends Error {}
+
+// Parse a bid amount from the request body. Money is stored as
+// Decimal(12,2), so reject anything with more than two decimals.
+const parseAmount = (value) => {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  if (Math.round(amount * 100) !== amount * 100) return null;
+  return amount;
+};
+
+// Atomically raise a product's currentBid to `amount`.
+//
+// The "is this bid high enough / is the auction still live" check is part of
+// the UPDATE's WHERE clause, so the database evaluates it and writes in one
+// step. MySQL locks the product row while updating; a concurrent bid waits
+// for the lock and then re-checks the WHERE clause against the new value.
+// So two bids can never both pass against the same old price.
+const raiseCurrentBid = async (tx, productId, amount) => {
+  const { count } = await tx.product.updateMany({
+    where: {
+      id: productId,
+      status: "Live",
+      auctionEndTime: { gt: new Date() },
+      currentBid: { lt: amount },
+      startingPrice: { lte: amount }
+    },
+    data: { currentBid: amount }
+  });
+  if (count === 0) throw new BidConflictError();
+};
+
+// Tell everyone viewing the auction that the price changed.
+const broadcastProductUpdate = async (productId) => {
+  const io = getIo();
+  if (!io) return;
+  const [product, totalBids] = await Promise.all([
+    prisma.product.findUnique({ where: { id: productId }, select: { currentBid: true } }),
+    prisma.bid.count({ where: { productId } })
+  ]);
+  io.emit("productUpdate", {
+    productId,
+    currentBid: product ? Number(product.currentBid) : 0,
+    totalBids
+  });
+};
+
+const notify = async (userId, message, extra = {}) => {
+  await prisma.notification.create({ data: { userId, message } });
+  emitToUser(userId, "bidNotification", { ...extra, message, timestamp: new Date() });
+};
+
+// Explain why a conflicting bid was rejected, using the latest state.
+const conflictResponse = async (res, productId) => {
+  const latest = await prisma.product.findUnique({ where: { id: productId } });
+  if (!latest || latest.status !== "Live" || new Date(latest.auctionEndTime) <= new Date()) {
+    return res.status(400).json({ success: false, message: "This auction has ended" });
+  }
+  const hasBids = Number(latest.currentBid) > 0;
+  return res.status(409).json({
+    success: false,
+    message: hasBids
+      ? `Your bid must be higher than the current highest bid of ₹${latest.currentBid}`
+      : `Your bid must be at least the starting price of ₹${latest.startingPrice}`,
+    currentBid: Number(latest.currentBid)
+  });
+};
 
 exports.placeBid = async (req, res) => {
   try {
-    const { productId, bidAmount } = req.body;
+    const productId = parseInt(req.body.productId);
+    const amount = parseAmount(req.body.bidAmount);
     const bidderId = req.user.id;
 
-    if (!productId || !bidAmount) {
-      return res.status(400).json({ success: false, message: "Product ID and amount are required" });
+    if (!productId || amount === null) {
+      return res.status(400).json({ success: false, message: "A valid product ID and amount are required" });
     }
 
-    const product = await prisma.product.findUnique({ where: { id: parseInt(productId) } });
+    const product = await prisma.product.findUnique({ where: { id: productId } });
     if (!product) {
       return res.status(404).json({ success: false, message: "Product not found" });
     }
-
-    // Check if the auction has already ended
-    if (new Date(product.auctionEndTime) <= new Date() || product.status !== "Live") {
-      return res.status(400).json({ success: false, message: "This auction has ended" });
-    }
-
-    // Check if the bidder is the seller
     if (product.sellerId === bidderId) {
       return res.status(400).json({ success: false, message: "You cannot bid on your own product" });
     }
 
-    const highestBid = await prisma.bid.findFirst({
-      where: { productId: parseInt(productId) },
-      orderBy: { amount: 'desc' }
-    });
+    let newBid;
+    let previousHighest;
+    try {
+      ({ newBid, previousHighest } = await prisma.$transaction(async (tx) => {
+        // 1. Check-and-write in one statement (takes the row lock).
+        await raiseCurrentBid(tx, productId, amount);
 
-    // Validate that bid is higher than current highest bid AND >= starting price
-    const minPrice = highestBid ? Number(highestBid.amount) : Number(product.startingPrice);
-    if (bidAmount <= minPrice) {
-      return res.status(400).json({
-        success: false,
-        message: highestBid
-          ? `Your bid must be higher than the current highest bid of ₹${highestBid.amount}`
-          : `Your bid must be at least the starting price of ₹${product.startingPrice}`
-      });
-    }
-
-    // Fetch user details for notification
-    const bidder = await prisma.user.findUnique({ where: { id: bidderId } });
-    const bidderName = `${bidder.firstName} ${bidder.lastName}`;
-
-    // Create new bid and update product's currentBid in a transaction
-    const [newBid] = await prisma.$transaction([
-      prisma.bid.create({
-        data: {
-          productId: parseInt(productId),
-          bidderId,
-          amount: parseFloat(bidAmount)
-        }
-      }),
-      prisma.product.update({
-        where: { id: parseInt(productId) },
-        data: { currentBid: parseFloat(bidAmount) }
-      })
-    ]);
-
-    const io = getIo();
-    const connectedUsers = getConnectedUsers();
-
-    // Get total bids count
-    const totalBids = await prisma.bid.count({ where: { productId: parseInt(productId) } });
-
-    // Notify seller
-    const sellerMessage = `New bid of ₹${bidAmount} placed on your product "${product.title}" by ${bidderName}`;
-    await prisma.notification.create({
-      data: {
-        userId: product.sellerId,
-        message: sellerMessage
-      }
-    });
-
-    if (io) {
-      const sellerSocketId = connectedUsers[product.sellerId.toString()];
-      if (sellerSocketId) {
-        io.to(sellerSocketId).emit("bidNotification", {
-          productId,
-          bidAmount,
-          bidderEmail: bidder.email,
-          message: sellerMessage,
-          timestamp: new Date()
+        // 2. Now that we hold the lock, read who was leading before us.
+        const prev = await tx.bid.findFirst({
+          where: { productId },
+          orderBy: [{ amount: "desc" }, { id: "desc" }]
         });
-      }
+
+        // 3. Record the bid. Commits together with the price update.
+        const created = await tx.bid.create({
+          data: { productId, bidderId, amount }
+        });
+
+        return { newBid: created, previousHighest: prev };
+      }));
+    } catch (err) {
+      if (err instanceof BidConflictError) return conflictResponse(res, productId);
+      throw err;
     }
 
-    // Notify previous highest bidder if they exist and are not the current bidder
-    if (highestBid && highestBid.bidderId !== bidderId) {
-      const outbidMessage = `You have been outbid on "${product.title}". The new highest bid is ₹${bidAmount}.`;
-      await prisma.notification.create({
-        data: {
-          userId: highestBid.bidderId,
-          message: outbidMessage
-        }
-      });
+    // Notifications run after the commit, so a slow socket/DB write here can
+    // never undo or block the bid itself.
+    const bidder = await prisma.user.findUnique({
+      where: { id: bidderId },
+      select: { firstName: true, lastName: true, email: true }
+    });
+    const bidderName = bidder ? `${bidder.firstName} ${bidder.lastName}` : "a bidder";
 
-      if (io) {
-        const outbidSocketId = connectedUsers[highestBid.bidderId.toString()];
-        if (outbidSocketId) {
-          io.to(outbidSocketId).emit("bidNotification", {
-            productId,
-            bidAmount,
-            message: outbidMessage,
-            timestamp: new Date()
-          });
-        }
-      }
+    if (product.sellerId) {
+      await notify(
+        product.sellerId,
+        `New bid of ₹${amount} placed on your product "${product.title}" by ${bidderName}`,
+        { productId, bidAmount: amount }
+      );
     }
 
-    // Emit live update to all users watching or viewing this product
-    if (io) {
-      io.emit("productUpdate", {
-        productId,
-        currentBid: bidAmount,
-        totalBids
-      });
+    if (previousHighest && previousHighest.bidderId !== bidderId) {
+      await notify(
+        previousHighest.bidderId,
+        `You have been outbid on "${product.title}". The new highest bid is ₹${amount}.`,
+        { productId, bidAmount: amount }
+      );
     }
+
+    await broadcastProductUpdate(productId);
 
     return res.status(201).json({ success: true, message: "Bid placed successfully", bid: newBid });
   } catch (error) {
@@ -127,70 +147,58 @@ exports.placeBid = async (req, res) => {
   }
 };
 
+// Editing a bid may only RAISE it above the current highest bid. Lowering a
+// bid would let a bidder push the price up and then drop it ("bid shielding").
 exports.editBid = async (req, res) => {
   try {
-    const { bidId } = req.params;
-    const { bidAmount } = req.body;
+    const bidId = parseInt(req.params.bidId);
+    const amount = parseAmount(req.body.bidAmount);
 
-    if (!bidAmount) {
-      return res.status(400).json({ success: false, message: "Bid amount is required" });
+    if (!bidId || amount === null) {
+      return res.status(400).json({ success: false, message: "A valid bid amount is required" });
     }
 
-    const bid = await prisma.bid.findUnique({ where: { id: parseInt(bidId) } });
+    const bid = await prisma.bid.findUnique({ where: { id: bidId } });
     if (!bid) {
       return res.status(404).json({ success: false, message: "Bid not found" });
     }
-
-    // Ensure only the bidder can edit their bid
     if (bid.bidderId !== req.user.id) {
       return res.status(403).json({ success: false, message: "You can only edit your own bids" });
     }
-
-    const product = await prisma.product.findUnique({ where: { id: bid.productId } });
-    if (!product || new Date(product.auctionEndTime) <= new Date() || product.status !== "Live") {
-      return res.status(400).json({ success: false, message: "Cannot edit bid on an ended/inactive auction" });
+    if (amount <= Number(bid.amount)) {
+      return res.status(400).json({ success: false, message: "You can only increase your bid" });
     }
 
-    // Check if new amount is higher than current highest bid
-    const highestBid = await prisma.bid.findFirst({
-      where: { productId: bid.productId },
-      orderBy: { amount: 'desc' }
-    });
-    if (highestBid && bidAmount <= Number(highestBid.amount) && highestBid.id !== parseInt(bidId)) {
-      return res.status(400).json({ success: false, message: `Your new bid must be higher than the highest bid of ₹${highestBid.amount}` });
+    let updatedBid;
+    let previousHighest;
+    try {
+      ({ updatedBid, previousHighest } = await prisma.$transaction(async (tx) => {
+        await raiseCurrentBid(tx, bid.productId, amount);
+        const prev = await tx.bid.findFirst({
+          where: { productId: bid.productId },
+          orderBy: [{ amount: "desc" }, { id: "desc" }]
+        });
+        const updated = await tx.bid.update({ where: { id: bidId }, data: { amount } });
+        return { updatedBid: updated, previousHighest: prev };
+      }));
+    } catch (err) {
+      if (err instanceof BidConflictError) return conflictResponse(res, bid.productId);
+      throw err;
     }
 
-    if (bidAmount < Number(product.startingPrice)) {
-      return res.status(400).json({ success: false, message: `Your bid must be at least the starting price of ₹${product.startingPrice}` });
-    }
-
-    // Update bid amount
-    const updatedBid = await prisma.bid.update({
-      where: { id: parseInt(bidId) },
-      data: { amount: parseFloat(bidAmount) }
-    });
-
-    // Update product's currentBid - find new highest bid
-    const newHighestBid = await prisma.bid.findFirst({
-      where: { productId: bid.productId },
-      orderBy: { amount: 'desc' }
-    });
-
-    await prisma.product.update({
-      where: { id: bid.productId },
-      data: { currentBid: newHighestBid ? newHighestBid.amount : 0 }
-    });
-
-    const totalBids = await prisma.bid.count({ where: { productId: bid.productId } });
-
-    const io = getIo();
-    if (io) {
-      io.emit("productUpdate", {
-        productId: product.id,
-        currentBid: newHighestBid ? Number(newHighestBid.amount) : 0,
-        totalBids
+    if (previousHighest && previousHighest.bidderId !== req.user.id) {
+      const product = await prisma.product.findUnique({
+        where: { id: bid.productId },
+        select: { title: true }
       });
+      await notify(
+        previousHighest.bidderId,
+        `You have been outbid on "${product?.title}". The new highest bid is ₹${amount}.`,
+        { productId: bid.productId, bidAmount: amount }
+      );
     }
+
+    await broadcastProductUpdate(bid.productId);
 
     return res.status(200).json({ success: true, message: "Bid updated successfully", bid: updatedBid });
   } catch (error) {
@@ -199,16 +207,16 @@ exports.editBid = async (req, res) => {
   }
 };
 
+// A bid can be withdrawn only while it is NOT the leading bid, so the
+// current price never drops.
 exports.deleteBid = async (req, res) => {
   try {
-    const { bidId } = req.params;
+    const bidId = parseInt(req.params.bidId);
 
-    const bid = await prisma.bid.findUnique({ where: { id: parseInt(bidId) } });
+    const bid = await prisma.bid.findUnique({ where: { id: bidId } });
     if (!bid) {
       return res.status(404).json({ success: false, message: "Bid not found" });
     }
-
-    // Ensure only the bidder can delete their bid
     if (bid.bidderId !== req.user.id) {
       return res.status(403).json({ success: false, message: "You can only delete your own bids" });
     }
@@ -217,31 +225,12 @@ exports.deleteBid = async (req, res) => {
     if (!product || new Date(product.auctionEndTime) <= new Date() || product.status !== "Live") {
       return res.status(400).json({ success: false, message: "Cannot delete bid on an ended/inactive auction" });
     }
-
-    // Delete the bid
-    await prisma.bid.delete({ where: { id: parseInt(bidId) } });
-
-    // Update product's currentBid after deletion
-    const highestBid = await prisma.bid.findFirst({
-      where: { productId: bid.productId },
-      orderBy: { amount: 'desc' }
-    });
-
-    await prisma.product.update({
-      where: { id: bid.productId },
-      data: { currentBid: highestBid ? highestBid.amount : 0 }
-    });
-
-    const totalBids = await prisma.bid.count({ where: { productId: bid.productId } });
-
-    const io = getIo();
-    if (io) {
-      io.emit("productUpdate", {
-        productId: product.id,
-        currentBid: highestBid ? Number(highestBid.amount) : 0,
-        totalBids
-      });
+    if (Number(bid.amount) >= Number(product.currentBid)) {
+      return res.status(400).json({ success: false, message: "The leading bid cannot be withdrawn" });
     }
+
+    await prisma.bid.delete({ where: { id: bidId } });
+    await broadcastProductUpdate(bid.productId);
 
     return res.status(200).json({ success: true, message: "Bid deleted successfully" });
   } catch (error) {
