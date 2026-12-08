@@ -11,7 +11,6 @@ const registerUserSchema = z.object({
     .regex(/[A-Z]/, { message: "Password must contain at least one uppercase letter" })
     .regex(/[0-9]/, { message: "Password must contain at least one number" })
     .regex(/[^a-zA-Z0-9]/, { message: "Password must contain at least one special character" }),
-  role: z.enum(["User", "Admin"]).optional().default("User"),
 });
 
 const loginUserSchema = z.object({
