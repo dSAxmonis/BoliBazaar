@@ -2,7 +2,11 @@ const { Server } = require("socket.io");
 const jwt = require("jsonwebtoken");
 
 let ioInstance = null;
-const connectedUsers = {};
+
+// Each user joins a private room "user:<id>", so every open tab of that
+// user receives their notifications (a plain userId -> socketId map only
+// remembers the last tab that connected).
+const userRoom = (userId) => `user:${userId}`;
 
 const setupSocket = (server) => {
     const io = new Server(server, {
@@ -50,22 +54,25 @@ const setupSocket = (server) => {
     });
 
     io.on("connection", (socket) => {
-        const userId = socket.user.id;
-        connectedUsers[userId] = socket.id;
-
-        socket.on("disconnect", () => {
-            delete connectedUsers[userId];
-        });
+        socket.join(userRoom(socket.user.id));
+        // Socket.io removes the socket from all its rooms on disconnect.
     });
 
     return io;
 };
 
 const getIo = () => ioInstance;
-const getConnectedUsers = () => connectedUsers;
+
+// Send an event to every connected tab of one user. Safe to call when the
+// socket server is not running or the user is offline (they still get the
+// stored DB notification).
+const emitToUser = (userId, event, payload) => {
+    if (!ioInstance || userId === null || userId === undefined) return;
+    ioInstance.to(userRoom(userId)).emit(event, payload);
+};
 
 module.exports = {
     setupSocket,
     getIo,
-    getConnectedUsers
+    emitToUser
 };

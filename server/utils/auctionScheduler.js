@@ -1,6 +1,61 @@
 const cron = require('node-cron');
 const prisma = require('../config/prismaClient');
-const { getIo, getConnectedUsers } = require('../socket/socket');
+const { getIo, emitToUser } = require('../socket/socket');
+
+const notify = async (userId, productId, message) => {
+    await prisma.notification.create({ data: { userId, message } });
+    emitToUser(userId, "bidNotification", { productId, message, timestamp: new Date() });
+};
+
+const closeAuction = async (auction) => {
+    // bids are sorted desc by amount, so the first one is the winner
+    const highestBid = auction.bids[0] || null;
+    const sold = Boolean(highestBid && highestBid.bidder);
+
+    // Claim the auction atomically: only flip it if it is STILL Live.
+    // If two server instances run this job at the same moment, only one
+    // UPDATE matches; the other gets count 0 and skips, so nobody gets
+    // duplicate "you won" notifications.
+    const { count } = await prisma.product.updateMany({
+        where: { id: auction.id, status: "Live" },
+        data: sold
+            ? { status: "Sold", winnerId: highestBid.bidder.id }
+            : { status: "Expired" }
+    });
+    if (count === 0) return;
+
+    if (sold) {
+        const winnerName = `${highestBid.bidder.firstName} ${highestBid.bidder.lastName}`;
+        await notify(
+            highestBid.bidder.id,
+            auction.id,
+            `Congratulations! You won the auction for "${auction.title}" with a bid of ₹${highestBid.amount}.`
+        );
+        if (auction.seller) {
+            await notify(
+                auction.seller.id,
+                auction.id,
+                `Your auction for "${auction.title}" has been sold to ${winnerName} for ₹${highestBid.amount}.`
+            );
+        }
+    } else if (auction.seller) {
+        await notify(
+            auction.seller.id,
+            auction.id,
+            `Your auction for "${auction.title}" has expired with no bids.`
+        );
+    }
+
+    const io = getIo();
+    if (io) {
+        io.emit("auctionEnded", {
+            productId: auction.id,
+            status: sold ? "Sold" : "Expired",
+            winner: sold ? highestBid.bidder.id : null,
+            finalPrice: sold ? Number(highestBid.amount) : Number(auction.startingPrice)
+        });
+    }
+};
 
 // cron scheduler running every minute
 cron.schedule("* * * * *", async () => {
@@ -13,120 +68,21 @@ cron.schedule("* * * * *", async () => {
             include: {
                 bids: {
                     include: {
-                        bidder: { select: { id: true, firstName: true, lastName: true, email: true } }
+                        bidder: { select: { id: true, firstName: true, lastName: true } }
                     },
-                    orderBy: { amount: 'desc' }
+                    orderBy: [{ amount: 'desc' }, { id: 'asc' }],
+                    take: 1
                 },
-                seller: { select: { id: true, firstName: true, lastName: true, email: true } }
+                seller: { select: { id: true, firstName: true, lastName: true } }
             }
         });
 
-        const io = getIo();
-        const connectedUsers = getConnectedUsers();
-
-        for (let auction of expiredAuctions) {
-            let highestBid = null;
-
-            if (auction.bids.length > 0) {
-                // bids are already sorted desc by amount
-                highestBid = auction.bids[0];
-            }
-
-            if (highestBid && highestBid.bidder) {
-                // An auction with bids is Sold
-                await prisma.product.update({
-                    where: { id: auction.id },
-                    data: {
-                        status: "Sold",
-                        winnerId: highestBid.bidder.id
-                    }
-                });
-
-                const winnerName = `${highestBid.bidder.firstName} ${highestBid.bidder.lastName}`;
-                const sellerName = auction.seller ? `${auction.seller.firstName} ${auction.seller.lastName}` : "Unknown Seller";
-
-                // Create DB Notification for Winner
-                const winnerMessage = `Congratulations! You won the auction for "${auction.title}" with a bid of ₹${highestBid.amount}.`;
-                await prisma.notification.create({
-                    data: {
-                        userId: highestBid.bidder.id,
-                        message: winnerMessage
-                    }
-                });
-
-                // Create DB Notification for Seller
-                if (auction.seller) {
-                    const sellerMessage = `Your auction for "${auction.title}" has been sold to ${winnerName} for ₹${highestBid.amount}.`;
-                    await prisma.notification.create({
-                        data: {
-                            userId: auction.seller.id,
-                            message: sellerMessage
-                        }
-                    });
-
-                    // Real-time notifications via socket
-                    if (io) {
-                        const sellerSocketId = connectedUsers[auction.seller.id.toString()];
-                        if (sellerSocketId) {
-                            io.to(sellerSocketId).emit("bidNotification", {
-                                productId: auction.id,
-                                message: sellerMessage,
-                                timestamp: new Date()
-                            });
-                        }
-                    }
-                }
-
-                // Real-time notification for winner
-                if (io) {
-                    const winnerSocketId = connectedUsers[highestBid.bidder.id.toString()];
-                    if (winnerSocketId) {
-                        io.to(winnerSocketId).emit("bidNotification", {
-                            productId: auction.id,
-                            message: winnerMessage,
-                            timestamp: new Date()
-                        });
-                    }
-                }
-            } else {
-                // No bids or bidder deleted - auction is Expired
-                await prisma.product.update({
-                    where: { id: auction.id },
-                    data: { status: "Expired" }
-                });
-
-                // Create DB Notification for Seller
-                if (auction.seller) {
-                    const expiredMessage = `Your auction for "${auction.title}" has expired with no bids.`;
-                    await prisma.notification.create({
-                        data: {
-                            userId: auction.seller.id,
-                            message: expiredMessage
-                        }
-                    });
-
-                    // Real-time socket notification
-                    if (io) {
-                        const sellerSocketId = connectedUsers[auction.seller.id.toString()];
-                        if (sellerSocketId) {
-                            io.to(sellerSocketId).emit("bidNotification", {
-                                productId: auction.id,
-                                message: expiredMessage,
-                                timestamp: new Date()
-                            });
-                        }
-                    }
-                }
-            }
-
-            // Broadcast general auction status update
-            if (io) {
-                io.emit("auctionEnded", {
-                    productId: auction.id,
-                    status: highestBid ? "Sold" : "Expired",
-                    winner: highestBid ? highestBid.bidder.id : null,
-                    finalPrice: highestBid ? Number(highestBid.amount) : Number(auction.startingPrice)
-                });
+        for (const auction of expiredAuctions) {
+            // One failing auction should not stop the others from closing.
+            try {
+                await closeAuction(auction);
+            } catch (error) {
+                console.error(`Error closing auction ${auction.id}:`, error);
             }
         }
     } catch (error) {
